@@ -1,0 +1,142 @@
+name: Build Android APK
+
+on:
+  push:
+    branches: [ main ]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Setup Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+
+      - name: Install dependencies and prepare Android
+        run: |
+          npm install
+          mkdir -p www
+          echo "<h1>AMORE MUSIC</h1>" > www/index.html
+          if [ ! -d "android" ]; then
+            npx cap add android
+          fi
+
+      - name: Generate App Icon and Splash Logo
+        run: |
+          mkdir -p assets
+          LOGO_FILE=""
+          for f in icon-only.png logo.png icon.png; do
+            if [ -f "$f" ]; then
+              LOGO_FILE="$f"
+              break
+            fi
+          done
+          if [ -n "$LOGO_FILE" ]; then
+            cp "$LOGO_FILE" assets/icon-only.png
+            cp "$LOGO_FILE" assets/logo.png
+            npx --yes @capacitor/assets generate --android --iconBackgroundColor '#000000' --iconBackgroundColorDark '#000000' --splashBackgroundColor '#000000' --splashBackgroundColorDark '#000000'
+          fi
+          npx cap sync android
+
+      - name: Add Android & Live WebView Permissions
+        run: |
+          python3 -c '
+          path = "android/app/src/main/AndroidManifest.xml"
+          perms = """    <uses-feature android:name="android.hardware.camera" android:required="false" />
+              <uses-permission android:name="android.permission.CAMERA" />
+              <uses-permission android:name="android.permission.RECORD_AUDIO" />
+              <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
+              <uses-permission android:name="android.permission.READ_MEDIA_IMAGES" />
+              <uses-permission android:name="android.permission.READ_MEDIA_AUDIO" />
+              <uses-permission android:name="android.permission.READ_MEDIA_VIDEO" />
+              <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" android:maxSdkVersion="32" />
+              <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+              <uses-permission android:name="android.permission.WAKE_LOCK" />
+          """
+          txt = open(path).read()
+          if "android.permission.CAMERA" not in txt:
+              open(path, "w").write(txt.replace("<application", perms + "    <application", 1))
+          '
+          mkdir -p android/app/src/main/java/com/avishkarmore/amoremusic
+          cat << 'EOF' > android/app/src/main/java/com/avishkarmore/amoremusic/MainActivity.java
+          package com.avishkarmore.amoremusic;
+
+          import android.Manifest;
+          import android.content.pm.PackageManager;
+          import android.os.Build;
+          import android.os.Bundle;
+          import android.webkit.PermissionRequest;
+          import androidx.core.app.ActivityCompat;
+          import androidx.core.content.ContextCompat;
+          import com.getcapacitor.BridgeActivity;
+          import com.getcapacitor.BridgeWebChromeClient;
+          import java.util.ArrayList;
+          import java.util.List;
+
+          public class MainActivity extends BridgeActivity {
+              @Override
+              public void onCreate(Bundle savedInstanceState) {
+                  super.onCreate(savedInstanceState);
+                  requestAllAppPermissions();
+
+                  if (this.bridge != null && this.bridge.getWebView() != null) {
+                      this.bridge.getWebView().setWebChromeClient(new BridgeWebChromeClient(this.bridge) {
+                          @Override
+                          public void onPermissionRequest(final PermissionRequest request) {
+                              runOnUiThread(() -> request.grant(request.getResources()));
+                          }
+                      });
+                  }
+              }
+
+              private void requestAllAppPermissions() {
+                  List<String> perms = new ArrayList<>();
+                  perms.add(Manifest.permission.CAMERA);
+                  perms.add(Manifest.permission.RECORD_AUDIO);
+
+                  if (Build.VERSION.SDK_INT >= 33) {
+                      perms.add(Manifest.permission.READ_MEDIA_IMAGES);
+                      perms.add(Manifest.permission.READ_MEDIA_AUDIO);
+                      perms.add(Manifest.permission.READ_MEDIA_VIDEO);
+                      perms.add(Manifest.permission.POST_NOTIFICATIONS);
+                  } else {
+                      perms.add(Manifest.permission.READ_EXTERNAL_STORAGE);
+                  }
+
+                  List<String> missing = new ArrayList<>();
+                  for (String p : perms) {
+                      if (ContextCompat.checkSelfPermission(this, p) != PackageManager.PERMISSION_GRANTED) {
+                          missing.add(p);
+                      }
+                  }
+
+                  if (!missing.isEmpty()) {
+                      ActivityCompat.requestPermissions(this, missing.toArray(new String[0]), 1001);
+                  }
+              }
+          }
+          EOF
+
+      - name: Build Debug APK
+        run: |
+          cd android
+          chmod +x gradlew
+          ./gradlew assembleDebug
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: AMORE-MUSIC-APK
+          path: android/app/build/outputs/apk/deb
+          ug/app-debug.apk
