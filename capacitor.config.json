@@ -1,0 +1,9 @@
+{
+  "appId": "com.avishkarmore.amoremusic",
+  "appName": "AMORE MUSIC",
+  "webDir": "www",
+  "server": {
+    "url": "https://avishkarmore.github.io/AMOREMUSIC2/",
+    "cleartext": true
+  }
+}
